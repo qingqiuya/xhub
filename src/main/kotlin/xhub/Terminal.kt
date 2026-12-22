@@ -105,7 +105,7 @@ private fun createTerminalWidget(d: Device, cmd: List<String>): JediTermWidget {
 }
 
 @Composable
-fun RowScope.TerminalScreen(d: Device, onBack: () -> Unit) {
+fun RowScope.TerminalScreen(d: Device, status: DeviceStatus, onBack: () -> Unit) {
     val cmd = remember(d.id) { sshCommandFor(d) }
     var widget by remember(d.id) { mutableStateOf<JediTermWidget?>(null) }
     var err by remember(d.id) { mutableStateOf<String?>(null) }
@@ -145,7 +145,7 @@ fun RowScope.TerminalScreen(d: Device, onBack: () -> Unit) {
                 Text("${d.name} · ${d.host}", color = TextPri, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(cmd.joinToString(" "), color = TextSec, fontSize = 11.sp)
             }
-            StatusPill(d.status)
+            StatusPill(status)
         }
 
         Box(

@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 @Composable
 fun App() {
@@ -43,6 +44,24 @@ fun App() {
         var formInitial by remember { mutableStateOf<Device?>(null) }
 
         val all = devices
+        var statuses by remember { mutableStateOf<Map<String, DeviceStatus>>(emptyMap()) }
+        var probing by remember { mutableStateOf(false) }
+        var probeTick by remember { mutableStateOf(0) }
+
+        val statusOf: (Device) -> DeviceStatus = { d -> statuses[d.id] ?: d.status }
+
+        LaunchedEffect(devices, probeTick) {
+            probing = true
+            statuses = Probe.probeAll(devices)
+            probing = false
+        }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(30_000)
+                probeTick++
+            }
+        }
+
         val shown = all.filter {
             when {
                 filterGroup == null -> true
@@ -53,8 +72,8 @@ fun App() {
         val groups = all.flatMap { it.groups }.filter { it.isNotBlank() }.distinct().sorted()
         val hasUngrouped = all.any { it.groups.isEmpty() }
         val selected = all.firstOrNull { it.id == selectedId }
-        val online = all.count { it.status == DeviceStatus.CONNECTED }
-        val errors = all.count { it.status == DeviceStatus.ERROR }
+        val online = all.count { statusOf(it) == DeviceStatus.CONNECTED }
+        val errors = all.count { statusOf(it) == DeviceStatus.ERROR }
 
         val saveDevice: (Device) -> Unit = { d ->
             val exists = all.any { it.id == d.id }
@@ -84,21 +103,35 @@ fun App() {
 
                     val term = termDevice
                     if (term != null) {
-                        TerminalScreen(term) { termDevice = null }
+                        TerminalScreen(term, statusOf(term)) { termDevice = null }
                     } else {
                         Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 28.dp, vertical = 22.dp)) {
-                            Text(
-                                "家庭服务器统一管理中心",
-                                color = TextPri,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "设备状态 · SSH · 监控（v0.6 · 分组可自定义，可多个）",
-                                color = TextSec,
-                                fontSize = 12.sp,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "家庭服务器统一管理中心",
+                                        color = TextPri,
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        "设备状态 · SSH · 监控（v0.7 · 真实探活）",
+                                        color = TextSec,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(PanelHi)
+                                        .border(1.dp, Line, RoundedCornerShape(8.dp))
+                                        .clickable(enabled = !probing) { probeTick++ }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                ) {
+                                    Text(if (probing) "探活中…" else "刷新探活", color = if (probing) TextSec else Accent, fontSize = 12.sp)
+                                }
+                            }
 
                             Spacer(Modifier.height(18.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -119,7 +152,7 @@ fun App() {
                                 contentPadding = PaddingValues(bottom = 12.dp),
                             ) {
                                 items(shown, key = { it.id }) { d ->
-                                    DeviceCard(d, d.id == selectedId) {
+                                    DeviceCard(d, statusOf(d), d.id == selectedId) {
                                         selectedId = if (selectedId == d.id) null else d.id
                                         hint = null
                                     }
@@ -130,6 +163,7 @@ fun App() {
                         if (selected != null) {
                             DetailPanel(
                                 selected,
+                                statusOf(selected),
                                 hint,
                                 onAction = { hint = it },
                                 onOpenTerminal = { termDevice = selected },
@@ -200,7 +234,7 @@ private fun Sidebar(
 
         Spacer(Modifier.height(12.dp))
         Text(
-            "v0.6 · 内置 SSH 终端\n设备存在 ~/.config/xhub/devices.json\n状态仍是静态示例",
+            "v0.7 · 真实探活 + 内置 SSH 终端\n设备存在 ~/.config/xhub/devices.json",
             color = TextSec.copy(alpha = 0.65f),
             fontSize = 11.sp,
             lineHeight = 16.sp,
@@ -247,7 +281,7 @@ private fun StatCard(value: String, label: String, color: Color, modifier: Modif
 }
 
 @Composable
-private fun DeviceCard(d: Device, selected: Boolean, onClick: () -> Unit) {
+private fun DeviceCard(d: Device, status: DeviceStatus, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     Row(
         Modifier
@@ -259,12 +293,12 @@ private fun DeviceCard(d: Device, selected: Boolean, onClick: () -> Unit) {
             .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ServerGlyph(if (d.status == DeviceStatus.OFFLINE) TextSec else TextPri)
+        ServerGlyph(if (status == DeviceStatus.OFFLINE) TextSec else TextPri)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 d.name,
-                color = if (d.status == DeviceStatus.OFFLINE) TextSec else TextPri,
+                color = if (status == DeviceStatus.OFFLINE) TextSec else TextPri,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
             )
@@ -280,7 +314,7 @@ private fun DeviceCard(d: Device, selected: Boolean, onClick: () -> Unit) {
             Spacer(Modifier.width(6.dp))
         }
         if (d.groups.isNotEmpty()) Spacer(Modifier.width(4.dp))
-        StatusPill(d.status)
+        StatusPill(status)
     }
 }
 
@@ -338,6 +372,7 @@ private fun ServerGlyph(tint: Color, size: Dp = 34.dp) {
 @Composable
 private fun DetailPanel(
     d: Device,
+    status: DeviceStatus,
     hint: String?,
     onAction: (String) -> Unit,
     onOpenTerminal: () -> Unit,
@@ -357,7 +392,7 @@ private fun DetailPanel(
         Spacer(Modifier.height(4.dp))
         Text(d.subtitle.ifBlank { d.host }, color = TextSec, fontSize = 12.sp)
         Spacer(Modifier.height(12.dp))
-        StatusPill(d.status)
+        StatusPill(status)
 
         Spacer(Modifier.height(18.dp))
         InfoRow("主机", d.host)
