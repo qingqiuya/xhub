@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun App() {
     XHubTheme {
+        var filterGroup by remember { mutableStateOf<String?>(null) }
         var selectedId by remember { mutableStateOf<String?>(null) }
         var hint by remember { mutableStateOf<String?>(null) }
         var termDevice by remember { mutableStateOf<Device?>(null) }
@@ -39,7 +40,15 @@ fun App() {
         var formInitial by remember { mutableStateOf<Device?>(null) }
 
         val all = devices
-        val shown = all
+        val shown = all.filter {
+            when {
+                filterGroup == null -> true
+                filterGroup == "" -> it.group.isBlank()
+                else -> it.group == filterGroup
+            }
+        }
+        val groups = all.map { it.group }.filter { it.isNotBlank() }.distinct().sorted()
+        val hasUngrouped = all.any { it.group.isBlank() }
         val selected = all.firstOrNull { it.id == selectedId }
         val online = all.count { it.status == DeviceStatus.CONNECTED }
         val errors = all.count { it.status == DeviceStatus.ERROR }
@@ -65,7 +74,7 @@ fun App() {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             Box(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxSize()) {
-                    Sidebar(all, onAdd = {
+                    Sidebar(all, groups, hasUngrouped, filterGroup, onFilter = { filterGroup = it; hint = null }, onAdd = {
                         formInitial = null
                         formOpen = true
                     })
@@ -83,7 +92,7 @@ fun App() {
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "设备状态 · SSH · 监控（v0.4 · 设备清单可自己增删改）",
+                                "设备状态 · SSH · 监控（v0.5 · 分组可自定义）",
                                 color = TextSec,
                                 fontSize = 12.sp,
                             )
@@ -97,7 +106,7 @@ fun App() {
 
                             Spacer(Modifier.height(20.dp))
                             Text(
-                                "全部设备 · ${shown.size}",
+                                "${filterGroup?.let { if (it == "" ) "未分组" else it } ?: "全部设备"} · ${shown.size}",
                                 color = TextSec,
                                 fontSize = 12.sp,
                             )
@@ -134,6 +143,7 @@ fun App() {
                 if (formOpen) {
                     DeviceFormDialog(
                         initial = formInitial,
+                        existingGroups = groups,
                         onSave = saveDevice,
                         onCancel = { formOpen = false; formInitial = null },
                     )
@@ -146,6 +156,10 @@ fun App() {
 @Composable
 private fun Sidebar(
     all: List<Device>,
+    groups: List<String>,
+    hasUngrouped: Boolean,
+    filterGroup: String?,
+    onFilter: (String?) -> Unit,
     onAdd: () -> Unit,
 ) {
     Column(Modifier.width(232.dp).fillMaxHeight().background(Panel).padding(20.dp)) {
@@ -153,16 +167,15 @@ private fun Sidebar(
         Spacer(Modifier.height(2.dp))
         Text("家庭服务器统一管理中心", color = TextSec, fontSize = 11.sp)
         Spacer(Modifier.height(24.dp))
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(PanelHi)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("全部设备", color = TextPri, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            Text(all.size.toString(), color = Ok, fontSize = 12.sp)
+        SideItem("全部设备", all.size, filterGroup == null) { onFilter(null) }
+        Spacer(Modifier.height(4.dp))
+        groups.forEach { g ->
+            SideItem(g, all.count { it.group == g }, filterGroup == g) { onFilter(g) }
+            Spacer(Modifier.height(4.dp))
+        }
+        if (hasUngrouped) {
+            SideItem("未分组", all.count { it.group.isBlank() }, filterGroup == "") { onFilter("") }
+            Spacer(Modifier.height(4.dp))
         }
 
         Spacer(Modifier.height(12.dp))
@@ -180,13 +193,35 @@ private fun Sidebar(
             Text("＋ 添加设备", color = Ok, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.weight(1f))
         Text(
-            "v0.4 · 内置 SSH 终端\n设备存在 ~/.config/xhub/devices.json\n状态仍是静态示例",
+            "v0.5 · 内置 SSH 终端\n设备存在 ~/.config/xhub/devices.json\n状态仍是静态示例",
             color = TextSec.copy(alpha = 0.65f),
             fontSize = 11.sp,
             lineHeight = 16.sp,
         )
+    }
+}
+
+@Composable
+private fun SideItem(label: String, count: Int, active: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (active) PanelHi else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            color = if (active) TextPri else TextSec,
+            fontSize = 13.sp,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        Text(count.toString(), color = if (active) Ok else TextSec, fontSize = 12.sp)
     }
 }
 
@@ -233,6 +268,10 @@ private fun DeviceCard(d: Device, selected: Boolean, onClick: () -> Unit) {
         }
         if (d.jump != null) {
             Text("经 ${d.jump}", color = TextSec, fontSize = 11.sp)
+            Spacer(Modifier.width(10.dp))
+        }
+        if (d.group.isNotBlank()) {
+            Text(d.group, color = Accent, fontSize = 11.sp)
             Spacer(Modifier.width(10.dp))
         }
         StatusPill(d.status)
@@ -320,6 +359,7 @@ private fun DetailPanel(
         InfoRow("端口", d.port.toString())
         InfoRow("SSH 别名", d.sshAlias ?: "—")
         InfoRow("跳板机", d.jump ?: "—")
+        InfoRow("分组", d.group.ifBlank { "未分组" })
         if (d.role.isNotBlank()) InfoRow("用途", d.role)
 
         Spacer(Modifier.height(18.dp))
@@ -424,7 +464,27 @@ private fun FormField(label: String, value: String, placeholder: String = "", on
 }
 
 @Composable
-private fun DeviceFormDialog(initial: Device?, onSave: (Device) -> Unit, onCancel: () -> Unit) {
+private fun GroupChip(label: String, active: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        Modifier
+            .clip(shape)
+            .background(if (active) Accent.copy(alpha = 0.18f) else PanelHi)
+            .border(1.dp, if (active) Accent.copy(alpha = 0.6f) else Line, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Text(label, color = if (active) Accent else TextSec, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun DeviceFormDialog(
+    initial: Device?,
+    existingGroups: List<String>,
+    onSave: (Device) -> Unit,
+    onCancel: () -> Unit,
+) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var subtitle by remember { mutableStateOf(initial?.subtitle ?: "") }
     var host by remember { mutableStateOf(initial?.host ?: "") }
@@ -433,6 +493,7 @@ private fun DeviceFormDialog(initial: Device?, onSave: (Device) -> Unit, onCance
     var alias by remember { mutableStateOf(initial?.sshAlias ?: "") }
     var jump by remember { mutableStateOf(initial?.jump ?: "") }
     var role by remember { mutableStateOf(initial?.role ?: "") }
+    var group by remember { mutableStateOf(initial?.group ?: "") }
     var err by remember { mutableStateOf<String?>(null) }
 
     Box(Modifier.fillMaxSize().background(Color(0xB3000000)), contentAlignment = Alignment.Center) {
@@ -459,7 +520,24 @@ private fun DeviceFormDialog(initial: Device?, onSave: (Device) -> Unit, onCance
                 Box(Modifier.weight(1f)) { FormField("SSH 别名（~/.ssh/config）", alias, "可选，如 nas", { alias = it }) }
                 Box(Modifier.weight(1f)) { FormField("跳板机（ProxyJump 别名）", jump, "可选", { jump = it }) }
             }
-            FormField("用途", role, "可选，例如：文件存储 / 备份", { role = it })
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1.5f)) {
+                    FormField("分组（自定义，可留空）", group, "例如：内网 / VPS / 开发机", { group = it })
+                }
+                Box(Modifier.weight(1f)) { FormField("用途", role, "可选，例如：文件存储", { role = it }) }
+            }
+            if (existingGroups.isNotEmpty()) {
+                Row(
+                    Modifier.padding(bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("已有分组", color = TextSec, fontSize = 11.sp)
+                    existingGroups.forEach { g ->
+                        GroupChip(g, group == g) { group = if (group == g) "" else g }
+                    }
+                }
+            }
 
             err?.let {
                 Spacer(Modifier.height(10.dp))
@@ -493,6 +571,7 @@ private fun DeviceFormDialog(initial: Device?, onSave: (Device) -> Unit, onCance
                                         port = p,
                                         sshAlias = alias.trim().ifEmpty { null },
                                         jump = jump.trim().ifEmpty { null },
+                                        group = group.trim(),
                                         role = role.trim(),
                                     ),
                                 )
