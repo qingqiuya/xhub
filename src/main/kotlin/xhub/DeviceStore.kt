@@ -1,7 +1,7 @@
 package xhub
 
 import com.google.gson.GsonBuilder
-import com.google.gson.reflect.TypeToken
+import com.google.gson.JsonParser
 import java.io.File
 
 /**
@@ -16,9 +16,23 @@ object DeviceStore {
     fun load(): MutableList<Device> {
         if (!file.exists()) return SampleDevices.devices.toMutableList()
         return try {
-            val type = object : TypeToken<MutableList<Device>>() {}.type
-            val list: MutableList<Device>? = gson.fromJson(file.readText(), type)
-            if (list.isNullOrEmpty()) SampleDevices.devices.toMutableList() else list
+            val arr = JsonParser.parseString(file.readText()).asJsonArray
+            val out = mutableListOf<Device>()
+            for (el in arr) {
+                val o = el.asJsonObject
+                val raw = gson.fromJson(o, Device::class.java)
+                val groups: List<String> = when {
+                    o.has("groups") && o.get("groups").isJsonArray ->
+                        o.getAsJsonArray("groups").mapNotNull { runCatching { it.asString }.getOrNull() }
+                            .filter { it.isNotBlank() }
+                    // 旧格式兼容：单个 "group" 字符串
+                    o.has("group") && !o.get("group").isJsonNull ->
+                        o.get("group").asString.takeIf { it.isNotBlank() }?.let { listOf(it) } ?: emptyList()
+                    else -> emptyList()
+                }
+                out += raw.copy(groups = groups)
+            }
+            if (out.isEmpty()) SampleDevices.devices.toMutableList() else out
         } catch (t: Throwable) {
             SampleDevices.devices.toMutableList()
         }

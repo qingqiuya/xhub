@@ -4,6 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,12 +46,12 @@ fun App() {
         val shown = all.filter {
             when {
                 filterGroup == null -> true
-                filterGroup == "" -> it.group.isBlank()
-                else -> it.group == filterGroup
+                filterGroup == "" -> it.groups.isEmpty()
+                else -> it.groups.contains(filterGroup)
             }
         }
-        val groups = all.map { it.group }.filter { it.isNotBlank() }.distinct().sorted()
-        val hasUngrouped = all.any { it.group.isBlank() }
+        val groups = all.flatMap { it.groups }.filter { it.isNotBlank() }.distinct().sorted()
+        val hasUngrouped = all.any { it.groups.isEmpty() }
         val selected = all.firstOrNull { it.id == selectedId }
         val online = all.count { it.status == DeviceStatus.CONNECTED }
         val errors = all.count { it.status == DeviceStatus.ERROR }
@@ -92,7 +95,7 @@ fun App() {
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "设备状态 · SSH · 监控（v0.5 · 分组可自定义）",
+                                "设备状态 · SSH · 监控（v0.6 · 分组可自定义，可多个）",
                                 color = TextSec,
                                 fontSize = 12.sp,
                             )
@@ -166,36 +169,38 @@ private fun Sidebar(
         Text("汐枢 · XHub", color = TextPri, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(2.dp))
         Text("家庭服务器统一管理中心", color = TextSec, fontSize = 11.sp)
-        Spacer(Modifier.height(24.dp))
-        SideItem("全部设备", all.size, filterGroup == null) { onFilter(null) }
-        Spacer(Modifier.height(4.dp))
-        groups.forEach { g ->
-            SideItem(g, all.count { it.group == g }, filterGroup == g) { onFilter(g) }
+        Spacer(Modifier.height(20.dp))
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            SideItem("全部设备", all.size, filterGroup == null) { onFilter(null) }
             Spacer(Modifier.height(4.dp))
-        }
-        if (hasUngrouped) {
-            SideItem("未分组", all.count { it.group.isBlank() }, filterGroup == "") { onFilter("") }
-            Spacer(Modifier.height(4.dp))
+            groups.forEach { g ->
+                SideItem(g, all.count { it.groups.contains(g) }, filterGroup == g) { onFilter(g) }
+                Spacer(Modifier.height(4.dp))
+            }
+            if (hasUngrouped) {
+                SideItem("未分组", all.count { it.groups.isEmpty() }, filterGroup == "") { onFilter("") }
+                Spacer(Modifier.height(4.dp))
+            }
+
+            Spacer(Modifier.height(12.dp))
+            val addShape = RoundedCornerShape(10.dp)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(addShape)
+                    .background(Ok.copy(alpha = 0.14f))
+                    .border(1.dp, Ok.copy(alpha = 0.45f), addShape)
+                    .clickable(onClick = onAdd)
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("＋ 添加设备", color = Ok, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
         }
 
         Spacer(Modifier.height(12.dp))
-        val addShape = RoundedCornerShape(10.dp)
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .clip(addShape)
-                .background(Ok.copy(alpha = 0.14f))
-                .border(1.dp, Ok.copy(alpha = 0.45f), addShape)
-                .clickable(onClick = onAdd)
-                .padding(vertical = 10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("＋ 添加设备", color = Ok, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        }
-
-        Spacer(Modifier.weight(1f))
         Text(
-            "v0.5 · 内置 SSH 终端\n设备存在 ~/.config/xhub/devices.json\n状态仍是静态示例",
+            "v0.6 · 内置 SSH 终端\n设备存在 ~/.config/xhub/devices.json\n状态仍是静态示例",
             color = TextSec.copy(alpha = 0.65f),
             fontSize = 11.sp,
             lineHeight = 16.sp,
@@ -270,10 +275,11 @@ private fun DeviceCard(d: Device, selected: Boolean, onClick: () -> Unit) {
             Text("经 ${d.jump}", color = TextSec, fontSize = 11.sp)
             Spacer(Modifier.width(10.dp))
         }
-        if (d.group.isNotBlank()) {
-            Text(d.group, color = Accent, fontSize = 11.sp)
-            Spacer(Modifier.width(10.dp))
+        d.groups.forEach { g ->
+            Text(g, color = Accent, fontSize = 11.sp)
+            Spacer(Modifier.width(6.dp))
         }
+        if (d.groups.isNotEmpty()) Spacer(Modifier.width(4.dp))
         StatusPill(d.status)
     }
 }
@@ -359,7 +365,7 @@ private fun DetailPanel(
         InfoRow("端口", d.port.toString())
         InfoRow("SSH 别名", d.sshAlias ?: "—")
         InfoRow("跳板机", d.jump ?: "—")
-        InfoRow("分组", d.group.ifBlank { "未分组" })
+        InfoRow("分组", d.groups.joinToString(" · ").ifBlank { "未分组" })
         if (d.role.isNotBlank()) InfoRow("用途", d.role)
 
         Spacer(Modifier.height(18.dp))
@@ -493,7 +499,8 @@ private fun DeviceFormDialog(
     var alias by remember { mutableStateOf(initial?.sshAlias ?: "") }
     var jump by remember { mutableStateOf(initial?.jump ?: "") }
     var role by remember { mutableStateOf(initial?.role ?: "") }
-    var group by remember { mutableStateOf(initial?.group ?: "") }
+    var groups by remember { mutableStateOf(initial?.groups ?: emptyList()) }
+    var newGroup by remember { mutableStateOf("") }
     var err by remember { mutableStateOf<String?>(null) }
 
     Box(Modifier.fillMaxSize().background(Color(0xB3000000)), contentAlignment = Alignment.Center) {
@@ -520,24 +527,42 @@ private fun DeviceFormDialog(
                 Box(Modifier.weight(1f)) { FormField("SSH 别名（~/.ssh/config）", alias, "可选，如 nas", { alias = it }) }
                 Box(Modifier.weight(1f)) { FormField("跳板机（ProxyJump 别名）", jump, "可选", { jump = it }) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1.5f)) {
-                    FormField("分组（自定义，可留空）", group, "例如：内网 / VPS / 开发机", { group = it })
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+                Box(Modifier.weight(1f)) {
+                    FormField("分组（可多个，随便起名）", newGroup, "输入分组名，如：内网 / 常用 / 存储", { newGroup = it })
                 }
-                Box(Modifier.weight(1f)) { FormField("用途", role, "可选，例如：文件存储", { role = it }) }
+                Box(Modifier.width(92.dp).padding(bottom = 10.dp)) {
+                    ActionButton("＋ 添加") {
+                        val g = newGroup.trim()
+                        if (g.isNotEmpty() && !groups.contains(g)) groups = groups + g
+                        newGroup = ""
+                    }
+                }
             }
-            if (existingGroups.isNotEmpty()) {
+            if (groups.isNotEmpty()) {
                 Row(
-                    Modifier.padding(bottom = 4.dp),
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("已选", color = TextSec, fontSize = 11.sp)
+                    groups.forEach { g ->
+                        GroupChip("$g  ✕", true) { groups = groups - g }
+                    }
+                }
+            }
+            val suggest = existingGroups.filter { it !in groups }
+            if (suggest.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text("已有分组", color = TextSec, fontSize = 11.sp)
-                    existingGroups.forEach { g ->
-                        GroupChip(g, group == g) { group = if (group == g) "" else g }
-                    }
+                    suggest.forEach { g -> GroupChip(g, false) { groups = groups + g } }
                 }
             }
+            FormField("用途", role, "可选，例如：文件存储", { role = it })
 
             err?.let {
                 Spacer(Modifier.height(10.dp))
@@ -571,7 +596,7 @@ private fun DeviceFormDialog(
                                         port = p,
                                         sshAlias = alias.trim().ifEmpty { null },
                                         jump = jump.trim().ifEmpty { null },
-                                        group = group.trim(),
+                                        groups = groups,
                                         role = role.trim(),
                                     ),
                                 )
