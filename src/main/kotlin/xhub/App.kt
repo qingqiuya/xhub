@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun App() {
     XHubTheme {
-        var filter by remember { mutableStateOf<Group?>(null) }
         var selectedId by remember { mutableStateOf<String?>(null) }
         var hint by remember { mutableStateOf<String?>(null) }
         var termDevice by remember { mutableStateOf<Device?>(null) }
@@ -40,7 +39,7 @@ fun App() {
         var formInitial by remember { mutableStateOf<Device?>(null) }
 
         val all = devices
-        val shown = all.filter { filter == null || it.group == filter }
+        val shown = all
         val selected = all.firstOrNull { it.id == selectedId }
         val online = all.count { it.status == DeviceStatus.CONNECTED }
         val errors = all.count { it.status == DeviceStatus.ERROR }
@@ -66,7 +65,7 @@ fun App() {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             Box(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxSize()) {
-                    Sidebar(filter, all, onFilter = { filter = it; hint = null }, onAdd = {
+                    Sidebar(all, onAdd = {
                         formInitial = null
                         formOpen = true
                     })
@@ -84,7 +83,7 @@ fun App() {
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "设备状态 · SSH · VPS · 监控（v0.3 · 设备清单可自己增删改）",
+                                "设备状态 · SSH · 监控（v0.4 · 设备清单可自己增删改）",
                                 color = TextSec,
                                 fontSize = 12.sp,
                             )
@@ -98,7 +97,7 @@ fun App() {
 
                             Spacer(Modifier.height(20.dp))
                             Text(
-                                "${filter?.label ?: "全部设备"} · ${shown.size}",
+                                "全部设备 · ${shown.size}",
                                 color = TextSec,
                                 fontSize = 12.sp,
                             )
@@ -146,24 +145,27 @@ fun App() {
 
 @Composable
 private fun Sidebar(
-    filter: Group?,
     all: List<Device>,
-    onFilter: (Group?) -> Unit,
     onAdd: () -> Unit,
 ) {
     Column(Modifier.width(232.dp).fillMaxHeight().background(Panel).padding(20.dp)) {
         Text("汐枢 · XHub", color = TextPri, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(2.dp))
         Text("家庭服务器统一管理中心", color = TextSec, fontSize = 11.sp)
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(24.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(PanelHi)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("全部设备", color = TextPri, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text(all.size.toString(), color = Ok, fontSize = 12.sp)
+        }
 
-        SideItem("全部设备", all.size, filter == null) { onFilter(null) }
-        Spacer(Modifier.height(4.dp))
-        SideItem("内网设备", all.count { it.group == Group.LAN }, filter == Group.LAN) { onFilter(Group.LAN) }
-        Spacer(Modifier.height(4.dp))
-        SideItem("云主机 VPS", all.count { it.group == Group.VPS }, filter == Group.VPS) { onFilter(Group.VPS) }
-
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
         val addShape = RoundedCornerShape(10.dp)
         Box(
             Modifier
@@ -178,29 +180,13 @@ private fun Sidebar(
             Text("＋ 添加设备", color = Ok, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
 
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(16.dp))
         Text(
-            "v0.3 · 内置 SSH 终端\n设备存在 ~/.config/xhub/devices.json\n状态仍是静态示例",
+            "v0.4 · 内置 SSH 终端\n设备存在 ~/.config/xhub/devices.json\n状态仍是静态示例",
             color = TextSec.copy(alpha = 0.65f),
             fontSize = 11.sp,
             lineHeight = 16.sp,
         )
-    }
-}
-
-@Composable
-private fun SideItem(label: String, count: Int, active: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (active) PanelHi else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, color = if (active) TextPri else TextSec, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        Text(count.toString(), color = if (active) Ok else TextSec, fontSize = 12.sp)
     }
 }
 
@@ -247,9 +233,6 @@ private fun DeviceCard(d: Device, selected: Boolean, onClick: () -> Unit) {
         }
         if (d.jump != null) {
             Text("经 ${d.jump}", color = TextSec, fontSize = 11.sp)
-            Spacer(Modifier.width(10.dp))
-        } else if (d.group == Group.VPS) {
-            Text("VPS", color = Accent, fontSize = 11.sp)
             Spacer(Modifier.width(10.dp))
         }
         StatusPill(d.status)
@@ -337,7 +320,6 @@ private fun DetailPanel(
         InfoRow("端口", d.port.toString())
         InfoRow("SSH 别名", d.sshAlias ?: "—")
         InfoRow("跳板机", d.jump ?: "—")
-        InfoRow("分组", d.group.label)
         if (d.role.isNotBlank()) InfoRow("用途", d.role)
 
         Spacer(Modifier.height(18.dp))
@@ -442,21 +424,6 @@ private fun FormField(label: String, value: String, placeholder: String = "", on
 }
 
 @Composable
-private fun GroupChip(label: String, active: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(50)
-    Box(
-        Modifier
-            .clip(shape)
-            .background(if (active) Accent.copy(alpha = 0.18f) else PanelHi)
-            .border(1.dp, if (active) Accent.copy(alpha = 0.6f) else Line, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Text(label, color = if (active) Accent else TextSec, fontSize = 12.sp)
-    }
-}
-
-@Composable
 private fun DeviceFormDialog(initial: Device?, onSave: (Device) -> Unit, onCancel: () -> Unit) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var subtitle by remember { mutableStateOf(initial?.subtitle ?: "") }
@@ -466,7 +433,6 @@ private fun DeviceFormDialog(initial: Device?, onSave: (Device) -> Unit, onCance
     var alias by remember { mutableStateOf(initial?.sshAlias ?: "") }
     var jump by remember { mutableStateOf(initial?.jump ?: "") }
     var role by remember { mutableStateOf(initial?.role ?: "") }
-    var group by remember { mutableStateOf(initial?.group ?: Group.LAN) }
     var err by remember { mutableStateOf<String?>(null) }
 
     Box(Modifier.fillMaxSize().background(Color(0xB3000000)), contentAlignment = Alignment.Center) {
@@ -494,14 +460,6 @@ private fun DeviceFormDialog(initial: Device?, onSave: (Device) -> Unit, onCance
                 Box(Modifier.weight(1f)) { FormField("跳板机（ProxyJump 别名）", jump, "可选", { jump = it }) }
             }
             FormField("用途", role, "可选，例如：文件存储 / 备份", { role = it })
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("分组", color = TextSec, fontSize = 11.sp)
-                Spacer(Modifier.width(10.dp))
-                GroupChip("内网设备", group == Group.LAN) { group = Group.LAN }
-                Spacer(Modifier.width(8.dp))
-                GroupChip("云主机 VPS", group == Group.VPS) { group = Group.VPS }
-            }
 
             err?.let {
                 Spacer(Modifier.height(10.dp))
@@ -535,7 +493,6 @@ private fun DeviceFormDialog(initial: Device?, onSave: (Device) -> Unit, onCance
                                         port = p,
                                         sshAlias = alias.trim().ifEmpty { null },
                                         jump = jump.trim().ifEmpty { null },
-                                        group = group,
                                         role = role.trim(),
                                     ),
                                 )

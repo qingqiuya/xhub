@@ -1,10 +1,5 @@
 package xhub
 
-enum class Group(val label: String) {
-    LAN("内网设备"),
-    VPS("云主机 VPS"),
-}
-
 enum class DeviceStatus(val label: String) {
     CONNECTED("已连接"),
     OFFLINE("离线"),
@@ -20,7 +15,6 @@ data class Device(
     val user: String = "root",
     val port: Int = 22,
     val sshAlias: String? = null,
-    val group: Group = Group.LAN,
     val status: DeviceStatus = DeviceStatus.CONNECTED,
     /** ProxyJump 跳板别名 */
     val jump: String? = null,
@@ -46,7 +40,7 @@ object SampleDevices {
         ),
         Device(
             id = "demo-vps", name = "示例 VPS", subtitle = "云主机 · 示例",
-            host = "203.0.113.10", user = "root", group = Group.VPS,
+            host = "203.0.113.10", user = "root",
             role = "公网服务",
         ),
     )

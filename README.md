@@ -6,7 +6,7 @@
 
 ## 功能
 
-- **设备列表**：内网设备 / 云主机 VPS 分组，顶部统计（已登记 / 在线 / 异常），卡片显示名称、型号、状态
+- **设备列表**：顶部统计（已登记 / 在线 / 异常），卡片显示名称、型号、状态
 - **设备增删改**：界面里「＋ 添加设备」「编辑设备」「删除设备」（两步确认），自动保存到 `~/.config/xhub/devices.json`
 - **内嵌 SSH 终端**：点「打开 SSH 终端」打开真 PTY 终端（JediTerm + pty4j），深色主题
   - 填了 SSH 别名 → 执行 `ssh <别名>`，走你 `~/.ssh/config` 里的 IdentityFile / ProxyJump / KexAlgorithms 等
@@ -48,7 +48,6 @@
     "user": "demo",
     "port": 22,
     "sshAlias": "nas",
-    "group": "LAN",
     "status": "CONNECTED",
     "jump": null,
     "role": "文件存储"
@@ -66,7 +65,6 @@
 | `port` | SSH 端口（默认 22） |
 | `sshAlias` | `~/.ssh/config` 里的 Host 别名，填了优先用它 |
 | `jump` | 跳板机别名（只用于展示；实际跳板由 ssh config 的 ProxyJump 生效） |
-| `group` | `LAN` = 内网设备，`VPS` = 云主机 VPS |
 | `status` | `CONNECTED` / `OFFLINE` / `ERROR`（目前是静态字段，真实探活见 TODO） |
 | `role` | 用途一句话 |
 
