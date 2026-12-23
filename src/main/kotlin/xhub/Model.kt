@@ -50,3 +50,15 @@ object SampleDevices {
         ),
     )
 }
+
+/** 本地项目（类似 VSCode 的「最近项目」）：名字 + 本地目录。 */
+data class Project(
+    val id: String,
+    val name: String,
+    val path: String,
+    val note: String = "",
+)
+
+object SampleProjects {
+    val projects = emptyList<Project>()
+}

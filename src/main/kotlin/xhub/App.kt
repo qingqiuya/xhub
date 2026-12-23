@@ -31,17 +31,72 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import java.io.File
+
+enum class AppMode(val label: String) {
+    DEVICES("设备"),
+    PROJECTS("本地项目"),
+    FILES("文件管理"),
+}
 
 @Composable
 fun App() {
     XHubTheme {
+        var mode by remember { mutableStateOf(AppMode.DEVICES) }
         var filterGroup by remember { mutableStateOf<String?>(null) }
         var selectedId by remember { mutableStateOf<String?>(null) }
         var hint by remember { mutableStateOf<String?>(null) }
-        var termDevice by remember { mutableStateOf<Device?>(null) }
+        var notice by remember { mutableStateOf<String?>(null) }
         var devices by remember { mutableStateOf<List<Device>>(DeviceStore.load()) }
         var formOpen by remember { mutableStateOf(false) }
         var formInitial by remember { mutableStateOf<Device?>(null) }
+        var projects by remember { mutableStateOf<List<Project>>(ProjectStore.load()) }
+        var projFormOpen by remember { mutableStateOf(false) }
+        var projFormInitial by remember { mutableStateOf<Project?>(null) }
+        val files = remember { FilesState(File(System.getProperty("user.home"))) }
+
+        // ── 多终端标签（底部 dock）───────────────────────
+        val terminals = remember { mutableStateListOf<TerminalSession>() }
+        var activeTermId by remember { mutableStateOf<String?>(null) }
+        var dockVisible by remember { mutableStateOf(false) }
+        var dockExpanded by remember { mutableStateOf(false) }
+
+        fun openTerminal(title: String, subtitle: String, cmd: List<String>, cwd: File? = null) {
+            try {
+                val s = createTerminalSession(
+                    id = "t-" + System.currentTimeMillis().toString(36),
+                    title = title,
+                    subtitle = subtitle,
+                    cmd = cmd,
+                    workDir = cwd,
+                )
+                terminals += s
+                activeTermId = s.id
+                dockVisible = true
+                notice = null
+            } catch (t: Throwable) {
+                notice = "打开终端失败：" + (t.message ?: "")
+                dockVisible = true
+            }
+        }
+
+        fun openSshTerminal(d: Device) {
+            openTerminal(d.name, sshCommandFor(d).joinToString(" "), sshCommandFor(d), null)
+        }
+
+        fun openLocalTerminal(cwd: File? = null, label: String = "本地") {
+            val dir = cwd ?: File(System.getProperty("user.home"))
+            openTerminal("终端 · $label", dir.absolutePath, localShellCommand(), dir)
+        }
+
+        fun closeTerminal(id: String) {
+            terminals.firstOrNull { it.id == id }?.let {
+                it.close()
+                terminals.remove(it)
+            }
+            if (activeTermId == id) activeTermId = terminals.lastOrNull()?.id
+            if (terminals.isEmpty()) dockVisible = false
+        }
 
         val all = devices
         var statuses by remember { mutableStateOf<Map<String, DeviceStatus>>(emptyMap()) }
@@ -93,86 +148,180 @@ fun App() {
             hint = null
         }
 
+        fun saveProject(p: Project) {
+            val exists = projects.any { it.id == p.id }
+            val next = if (exists) projects.map { if (it.id == p.id) p else it } else projects + p
+            projects = next
+            ProjectStore.save(next)
+            projFormOpen = false
+            projFormInitial = null
+        }
+
+        fun deleteProject(p: Project) {
+            val next = projects.filter { it.id != p.id }
+            projects = next
+            ProjectStore.save(next)
+        }
+
         Surface(Modifier.fillMaxSize(), color = Bg) {
             Box(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxSize()) {
-                    Sidebar(all, groups, hasUngrouped, filterGroup, onFilter = { filterGroup = it; hint = null }, onAdd = {
-                        formInitial = null
-                        formOpen = true
-                    })
+                    Sidebar(
+                        mode = mode,
+                        onMode = { mode = it; notice = null },
+                        all = all,
+                        groups = groups,
+                        hasUngrouped = hasUngrouped,
+                        filterGroup = filterGroup,
+                        onFilter = { filterGroup = it; hint = null; mode = AppMode.DEVICES },
+                        onAddDevice = { formInitial = null; formOpen = true },
+                        projects = projects,
+                        onAddProject = { projFormInitial = null; projFormOpen = true; mode = AppMode.PROJECTS },
+                        onOpenProjectFiles = { p ->
+                            val f = File(p.path)
+                            if (f.isDirectory) files.navigate(f)
+                            mode = AppMode.FILES
+                        },
+                        onOpenLocalTerminal = { openLocalTerminal() },
+                    )
 
-                    val term = termDevice
-                    if (term != null) {
-                        TerminalScreen(term, statusOf(term)) { termDevice = null }
-                    } else {
-                        Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 28.dp, vertical = 22.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        "家庭服务器统一管理中心",
-                                        color = TextPri,
-                                        fontSize = 22.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        "设备状态 · SSH · 监控（v0.7 · 真实探活）",
-                                        color = TextSec,
-                                        fontSize = 12.sp,
-                                    )
-                                }
-                                Box(
-                                    Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(PanelHi)
-                                        .border(1.dp, Line, RoundedCornerShape(8.dp))
-                                        .clickable(enabled = !probing) { probeTick++ }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                                ) {
-                                    Text(if (probing) "探活中…" else "刷新探活", color = if (probing) TextSec else Accent, fontSize = 12.sp)
-                                }
-                            }
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            when (mode) {
+                                AppMode.DEVICES -> Row(Modifier.fillMaxSize()) {
+                                    Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 28.dp, vertical = 22.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    "家庭服务器统一管理中心",
+                                                    color = TextPri,
+                                                    fontSize = 22.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                                Spacer(Modifier.height(4.dp))
+                                                Text(
+                                                    "设备状态 · SSH · 本地项目 · 文件管理（v0.8）",
+                                                    color = TextSec,
+                                                    fontSize = 12.sp,
+                                                )
+                                            }
+                                            if (terminals.isNotEmpty() && !dockVisible) {
+                                                Btn("终端 (${terminals.size})") { dockVisible = true }
+                                                Spacer(Modifier.width(8.dp))
+                                            }
+                                            Btn("本地终端") { openLocalTerminal() }
+                                            Spacer(Modifier.width(8.dp))
+                                            Btn(if (probing) "探活中…" else "刷新探活", enabled = !probing) { probeTick++ }
+                                        }
 
-                            Spacer(Modifier.height(18.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                StatCard(all.size.toString(), "已登记设备", TextPri, Modifier.weight(1f))
-                                StatCard(online.toString(), "在线设备", Ok, Modifier.weight(1f))
-                                StatCard(errors.toString(), "SSH 连接异常", if (errors > 0) Warn else TextSec, Modifier.weight(1f))
-                            }
+                                        notice?.let {
+                                            Spacer(Modifier.height(8.dp))
+                                            Text(it, color = Warn, fontSize = 12.sp, modifier = Modifier.clickable { notice = null })
+                                        }
 
-                            Spacer(Modifier.height(20.dp))
-                            Text(
-                                "${filterGroup?.let { if (it == "" ) "未分组" else it } ?: "全部设备"} · ${shown.size}",
-                                color = TextSec,
-                                fontSize = 12.sp,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            LazyColumn(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(bottom = 12.dp),
-                            ) {
-                                items(shown, key = { it.id }) { d ->
-                                    DeviceCard(d, statusOf(d), d.id == selectedId) {
-                                        selectedId = if (selectedId == d.id) null else d.id
-                                        hint = null
+                                        Spacer(Modifier.height(18.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            StatCard(all.size.toString(), "已登记设备", TextPri, Modifier.weight(1f))
+                                            StatCard(online.toString(), "在线设备", Ok, Modifier.weight(1f))
+                                            StatCard(errors.toString(), "SSH 连接异常", if (errors > 0) Warn else TextSec, Modifier.weight(1f))
+                                        }
+
+                                        Spacer(Modifier.height(20.dp))
+                                        Text(
+                                            "${filterGroup?.let { if (it == "") "未分组" else it } ?: "全部设备"} · ${shown.size}",
+                                            color = TextSec,
+                                            fontSize = 12.sp,
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        LazyColumn(
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            contentPadding = PaddingValues(bottom = 12.dp),
+                                        ) {
+                                            items(shown, key = { it.id }) { d ->
+                                                DeviceCard(d, statusOf(d), d.id == selectedId) {
+                                                    selectedId = if (selectedId == d.id) null else d.id
+                                                    hint = null
+                                                }
+                                            }
+                                        }
                                     }
+
+                                    if (selected != null) {
+                                        DetailPanel(
+                                            selected,
+                                            statusOf(selected),
+                                            hint,
+                                            onAction = { hint = it },
+                                            onOpenTerminal = { openSshTerminal(selected) },
+                                            onEdit = {
+                                                formInitial = selected
+                                                formOpen = true
+                                            },
+                                            onDelete = { deleteDevice(selected) },
+                                        ) { selectedId = null }
+                                    }
+                                }
+
+                                AppMode.PROJECTS -> Column(Modifier.fillMaxSize()) {
+                                    notice?.let {
+                                        Text(it, color = Warn, fontSize = 12.sp, modifier = Modifier.padding(start = 28.dp, top = 10.dp).clickable { notice = null })
+                                    }
+                                    ProjectsView(
+                                        projects = projects,
+                                        onOpenFiles = { p ->
+                                            val f = File(p.path)
+                                            if (f.isDirectory) files.navigate(f)
+                                            mode = AppMode.FILES
+                                        },
+                                        onOpenTerminal = { p ->
+                                            val f = File(p.path)
+                                            openLocalTerminal(if (f.isDirectory) f else null, p.name)
+                                        },
+                                        onOpenVscode = { p ->
+                                            try {
+                                                ProcessBuilder("code", p.path).start()
+                                            } catch (t: Throwable) {
+                                                val os = System.getProperty("os.name").lowercase()
+                                                if (os.contains("win")) {
+                                                    try {
+                                                        ProcessBuilder("cmd", "/c", "code", p.path).start()
+                                                    } catch (t2: Throwable) {
+                                                        notice = "打不开 VSCode：没找到 code 命令"
+                                                    }
+                                                } else {
+                                                    notice = "打不开 VSCode：没找到 code 命令"
+                                                }
+                                            }
+                                        },
+                                        onAdd = { projFormInitial = null; projFormOpen = true },
+                                        onEdit = { projFormInitial = it; projFormOpen = true },
+                                        onDelete = { deleteProject(it) },
+                                    )
+                                }
+
+                                AppMode.FILES -> Column(Modifier.fillMaxSize()) {
+                                    notice?.let {
+                                        Text(it, color = Warn, fontSize = 12.sp, modifier = Modifier.padding(start = 16.dp, top = 8.dp).clickable { notice = null })
+                                    }
+                                    FilesView(
+                                        files = files,
+                                        onOpenTerminal = { dir -> openLocalTerminal(dir, dir.name) },
+                                    )
                                 }
                             }
                         }
 
-                        if (selected != null) {
-                            DetailPanel(
-                                selected,
-                                statusOf(selected),
-                                hint,
-                                onAction = { hint = it },
-                                onOpenTerminal = { termDevice = selected },
-                                onEdit = {
-                                    formInitial = selected
-                                    formOpen = true
-                                },
-                                onDelete = { deleteDevice(selected) },
-                            ) { selectedId = null }
+                        if (dockVisible && terminals.isNotEmpty()) {
+                            TerminalDock(
+                                sessions = terminals.toList(),
+                                activeId = activeTermId,
+                                expanded = dockExpanded,
+                                onSelect = { activeTermId = it },
+                                onClose = { closeTerminal(it) },
+                                onNewLocal = { openLocalTerminal() },
+                                onToggleExpand = { dockExpanded = !dockExpanded },
+                                onHide = { dockVisible = false },
+                            )
                         }
                     }
                 }
@@ -185,60 +334,129 @@ fun App() {
                         onCancel = { formOpen = false; formInitial = null },
                     )
                 }
+
+                if (projFormOpen) {
+                    ProjectFormDialog(
+                        initial = projFormInitial,
+                        onSave = { saveProject(it) },
+                        onCancel = { projFormOpen = false; projFormInitial = null },
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
+private fun Btn(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(PanelHi)
+            .border(1.dp, Line, RoundedCornerShape(8.dp))
+            .let { if (enabled) it.clickable(onClick = onClick) else it }
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+    ) {
+        Text(text, color = if (enabled) Accent else TextSec, fontSize = 12.sp)
+    }
+}
+
+@Composable
 private fun Sidebar(
+    mode: AppMode,
+    onMode: (AppMode) -> Unit,
     all: List<Device>,
     groups: List<String>,
     hasUngrouped: Boolean,
     filterGroup: String?,
     onFilter: (String?) -> Unit,
-    onAdd: () -> Unit,
+    onAddDevice: () -> Unit,
+    projects: List<Project>,
+    onAddProject: () -> Unit,
+    onOpenProjectFiles: (Project) -> Unit,
+    onOpenLocalTerminal: () -> Unit,
 ) {
     Column(Modifier.width(232.dp).fillMaxHeight().background(Panel).padding(20.dp)) {
         Text("汐枢 · XHub", color = TextPri, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(2.dp))
         Text("家庭服务器统一管理中心", color = TextSec, fontSize = 11.sp)
-        Spacer(Modifier.height(20.dp))
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            SideItem("全部设备", all.size, filterGroup == null) { onFilter(null) }
-            Spacer(Modifier.height(4.dp))
-            groups.forEach { g ->
-                SideItem(g, all.count { it.groups.contains(g) }, filterGroup == g) { onFilter(g) }
-                Spacer(Modifier.height(4.dp))
-            }
-            if (hasUngrouped) {
-                SideItem("未分组", all.count { it.groups.isEmpty() }, filterGroup == "") { onFilter("") }
-                Spacer(Modifier.height(4.dp))
-            }
+        Spacer(Modifier.height(18.dp))
 
-            Spacer(Modifier.height(12.dp))
-            val addShape = RoundedCornerShape(10.dp)
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(addShape)
-                    .background(Ok.copy(alpha = 0.14f))
-                    .border(1.dp, Ok.copy(alpha = 0.45f), addShape)
-                    .clickable(onClick = onAdd)
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("＋ 添加设备", color = Ok, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        SideItem("设备", all.size, mode == AppMode.DEVICES) { onMode(AppMode.DEVICES) }
+        Spacer(Modifier.height(4.dp))
+        SideItem("本地项目", projects.size, mode == AppMode.PROJECTS) { onMode(AppMode.PROJECTS) }
+        Spacer(Modifier.height(4.dp))
+        SideItem("文件管理", 0, mode == AppMode.FILES) { onMode(AppMode.FILES) }
+        Spacer(Modifier.height(10.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+        Spacer(Modifier.height(10.dp))
+
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            when (mode) {
+                AppMode.DEVICES -> {
+                    Text("分组", color = TextSec.copy(alpha = 0.7f), fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
+                    SideItem("全部设备", all.size, filterGroup == null) { onFilter(null) }
+                    Spacer(Modifier.height(4.dp))
+                    groups.forEach { g ->
+                        SideItem(g, all.count { it.groups.contains(g) }, filterGroup == g) { onFilter(g) }
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    if (hasUngrouped) {
+                        SideItem("未分组", all.count { it.groups.isEmpty() }, filterGroup == "") { onFilter("") }
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    AddButton("＋ 添加设备", Ok, onAddDevice)
+                }
+
+                AppMode.PROJECTS -> {
+                    Text("快捷入口", color = TextSec.copy(alpha = 0.7f), fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
+                    projects.forEach { p ->
+                        SideItem(p.name, 0, false) { onOpenProjectFiles(p) }
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    AddButton("＋ 添加项目", Ok, onAddProject)
+                    Spacer(Modifier.height(8.dp))
+                    AddButton("本地终端", Accent, onOpenLocalTerminal)
+                }
+
+                AppMode.FILES -> {
+                    Text("快捷位置", color = TextSec.copy(alpha = 0.7f), fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
+                    projects.forEach { p ->
+                        SideItem(p.name, 0, false) { onOpenProjectFiles(p) }
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    AddButton("本地终端", Accent, onOpenLocalTerminal)
+                }
             }
         }
 
         Spacer(Modifier.height(12.dp))
         Text(
-            "v0.7 · 真实探活 + 内置 SSH 终端\n设备存在 ~/.config/xhub/devices.json",
+            "v0.8 · 多终端标签 + 本地项目 + 文件管理\n设备在 ~/.config/xhub/devices.json",
             color = TextSec.copy(alpha = 0.65f),
             fontSize = 11.sp,
             lineHeight = 16.sp,
         )
+    }
+}
+
+@Composable
+private fun AddButton(label: String, color: Color, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(color.copy(alpha = 0.14f))
+            .border(1.dp, color.copy(alpha = 0.45f), shape)
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -260,7 +478,7 @@ private fun SideItem(label: String, count: Int, active: Boolean, onClick: () -> 
             maxLines = 1,
             modifier = Modifier.weight(1f),
         )
-        Text(count.toString(), color = if (active) Ok else TextSec, fontSize = 12.sp)
+        if (count > 0) Text(count.toString(), color = if (active) Ok else TextSec, fontSize = 12.sp)
     }
 }
 
