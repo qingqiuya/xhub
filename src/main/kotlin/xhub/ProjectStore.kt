@@ -30,12 +30,14 @@ object ProjectStore {
         }
     }
 
-    fun save(projects: List<Project>) {
-        try {
+    fun save(projects: List<Project>): Boolean {
+        return try {
             configDir.mkdirs()
             file.writeText(gson.toJson(projects))
+            true
         } catch (t: Throwable) {
             System.err.println("xhub: 保存项目清单失败: " + (t.message ?: ""))
+            false
         }
     }
 }

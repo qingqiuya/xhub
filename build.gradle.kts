@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "xhub"
-version = "0.8.0"
+version = "0.9.0"
 
 dependencies {
     implementation(compose.desktop.currentOs)
@@ -33,7 +33,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.Msi)
             packageName = "XHub"
-            packageVersion = "0.8.0"
+            packageVersion = "0.9.0"
             description = "汐枢 · XHub — 家庭服务器统一管理中心"
             vendor = "XHub"
             modules("java.naming")

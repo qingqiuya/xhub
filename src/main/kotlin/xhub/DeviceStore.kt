@@ -38,12 +38,14 @@ object DeviceStore {
         }
     }
 
-    fun save(devices: List<Device>) {
-        try {
+    fun save(devices: List<Device>): Boolean {
+        return try {
             configDir.mkdirs()
             file.writeText(gson.toJson(devices))
+            true
         } catch (t: Throwable) {
             System.err.println("xhub: 保存设备清单失败: ${t.message}")
+            false
         }
     }
 }

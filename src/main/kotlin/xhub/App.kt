@@ -37,6 +37,9 @@ enum class AppMode(val label: String) {
     DEVICES("设备"),
     PROJECTS("本地项目"),
     FILES("文件管理"),
+    BATCH("批量执行"),
+    MONITOR("监控"),
+    AUDIT("审计日志"),
 }
 
 @Composable
@@ -54,6 +57,8 @@ fun App() {
         var projFormOpen by remember { mutableStateOf(false) }
         var projFormInitial by remember { mutableStateOf<Project?>(null) }
         val files = remember { FilesState(File(System.getProperty("user.home"))) }
+        val scope = rememberCoroutineScope()
+        val batch = remember(scope) { BatchState(scope) }
 
         // ── 多终端标签（底部 dock）───────────────────────
         val terminals = remember { mutableStateListOf<TerminalSession>() }
@@ -61,8 +66,8 @@ fun App() {
         var dockVisible by remember { mutableStateOf(false) }
         var dockExpanded by remember { mutableStateOf(false) }
 
-        fun openTerminal(title: String, subtitle: String, cmd: List<String>, cwd: File? = null) {
-            try {
+        fun openTerminal(title: String, subtitle: String, cmd: List<String>, cwd: File? = null): Boolean {
+            return try {
                 val s = createTerminalSession(
                     id = "t-" + System.currentTimeMillis().toString(36),
                     title = title,
@@ -74,19 +79,27 @@ fun App() {
                 activeTermId = s.id
                 dockVisible = true
                 notice = null
+                true
             } catch (t: Throwable) {
                 notice = "打开终端失败：" + (t.message ?: "")
                 dockVisible = true
+                false
             }
         }
 
         fun openSshTerminal(d: Device) {
-            openTerminal(d.name, sshCommandFor(d).joinToString(" "), sshCommandFor(d), null)
+            val command = sshCommandFor(d)
+            if (openTerminal(d.name, command.joinToString(" "), command)) {
+                Audit.append(AuditType.TERMINAL, d.name, "打开 SSH 终端")
+            }
         }
 
         fun openLocalTerminal(cwd: File? = null, label: String = "本地") {
             val dir = cwd ?: File(System.getProperty("user.home"))
-            openTerminal("终端 · $label", dir.absolutePath, localShellCommand(), dir)
+            val title = "终端 · $label"
+            if (openTerminal(title, dir.absolutePath, localShellCommand(), dir)) {
+                Audit.append(AuditType.TERMINAL, title, "打开本地终端")
+            }
         }
 
         fun closeTerminal(id: String) {
@@ -134,7 +147,7 @@ fun App() {
             val exists = all.any { it.id == d.id }
             val next = if (exists) all.map { if (it.id == d.id) d else it } else all + d
             devices = next
-            DeviceStore.save(next)
+            if (DeviceStore.save(next)) Audit.append(AuditType.DEVICE, d.name, if (exists) "编辑设备" else "新增设备")
             selectedId = d.id
             formOpen = false
             formInitial = null
@@ -143,7 +156,7 @@ fun App() {
         val deleteDevice: (Device) -> Unit = { d ->
             val next = all.filter { it.id != d.id }
             devices = next
-            DeviceStore.save(next)
+            if (DeviceStore.save(next)) Audit.append(AuditType.DEVICE, d.name, "删除设备")
             if (selectedId == d.id) selectedId = null
             hint = null
         }
@@ -152,7 +165,7 @@ fun App() {
             val exists = projects.any { it.id == p.id }
             val next = if (exists) projects.map { if (it.id == p.id) p else it } else projects + p
             projects = next
-            ProjectStore.save(next)
+            if (ProjectStore.save(next)) Audit.append(AuditType.PROJECT, p.name, if (exists) "编辑项目" else "新增项目")
             projFormOpen = false
             projFormInitial = null
         }
@@ -160,7 +173,7 @@ fun App() {
         fun deleteProject(p: Project) {
             val next = projects.filter { it.id != p.id }
             projects = next
-            ProjectStore.save(next)
+            if (ProjectStore.save(next)) Audit.append(AuditType.PROJECT, p.name, "删除项目")
         }
 
         Surface(Modifier.fillMaxSize(), color = Bg) {
@@ -200,7 +213,7 @@ fun App() {
                                                 )
                                                 Spacer(Modifier.height(4.dp))
                                                 Text(
-                                                    "设备状态 · SSH · 本地项目 · 文件管理（v0.8）",
+                                                    "设备状态 · SSH · 本地项目 · 文件管理（v0.9.0）",
                                                     color = TextSec,
                                                     fontSize = 12.sp,
                                                 )
@@ -299,6 +312,10 @@ fun App() {
                                     )
                                 }
 
+                                AppMode.BATCH -> BatchView(all, batch)
+                                AppMode.MONITOR -> MonitorView(all)
+                                AppMode.AUDIT -> AuditView()
+
                                 AppMode.FILES -> Column(Modifier.fillMaxSize()) {
                                     notice?.let {
                                         Text(it, color = Warn, fontSize = 12.sp, modifier = Modifier.padding(start = 16.dp, top = 8.dp).clickable { notice = null })
@@ -348,7 +365,7 @@ fun App() {
 }
 
 @Composable
-private fun Btn(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun Btn(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(RoundedCornerShape(8.dp))
@@ -387,6 +404,10 @@ private fun Sidebar(
         SideItem("本地项目", projects.size, mode == AppMode.PROJECTS) { onMode(AppMode.PROJECTS) }
         Spacer(Modifier.height(4.dp))
         SideItem("文件管理", 0, mode == AppMode.FILES) { onMode(AppMode.FILES) }
+        for (entry in listOf(AppMode.BATCH, AppMode.MONITOR, AppMode.AUDIT)) {
+            Spacer(Modifier.height(4.dp))
+            SideItem(entry.label, 0, mode == entry) { onMode(entry) }
+        }
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
         Spacer(Modifier.height(10.dp))
@@ -421,6 +442,8 @@ private fun Sidebar(
                     AddButton("本地终端", Accent, onOpenLocalTerminal)
                 }
 
+                AppMode.BATCH, AppMode.MONITOR, AppMode.AUDIT -> Unit
+
                 AppMode.FILES -> {
                     Text("快捷位置", color = TextSec.copy(alpha = 0.7f), fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
                     projects.forEach { p ->
@@ -435,7 +458,7 @@ private fun Sidebar(
 
         Spacer(Modifier.height(12.dp))
         Text(
-            "v0.8 · 多终端标签 + 本地项目 + 文件管理\n设备在 ~/.config/xhub/devices.json",
+            "v0.9.0 · 批量执行 / 监控 / 审计\n配置在 ~/.config/xhub/",
             color = TextSec.copy(alpha = 0.65f),
             fontSize = 11.sp,
             lineHeight = 16.sp,

@@ -47,6 +47,7 @@ class OpenDoc(val file: File) {
         if (readOnly) return
         try {
             file.writeText(content, StandardCharsets.UTF_8)
+            Audit.append(AuditType.FILE, file.absolutePath, "保存文件")
             saved = content
             notice = null
         } catch (t: Throwable) {
@@ -209,6 +210,7 @@ fun FilesView(
                         msg = "再点一次「删除」确认删除 ${s.name}"
                     } else {
                         val ok = runCatching { s.deleteRecursively() }.getOrDefault(false)
+                        Audit.append(AuditType.FILE, s.absolutePath, if (ok) "删除" else "删除未完成")
                         msg = if (ok) "已删除 ${s.name}" else "删除失败（权限？）"
                         confirmDelete = false
                         selected = null
@@ -405,10 +407,12 @@ fun FilesView(
                             val ok = runCatching {
                                 if (target.exists()) false else runCatching { target.createNewFile() }.getOrDefault(false)
                             }.getOrDefault(false)
+                            if (ok) Audit.append(AuditType.FILE, target.absolutePath, "新建文件")
                             msg = if (ok) "已新建 ${target.name}" else "创建失败（已存在或无权限）"
                         }
                         "newdir" -> {
                             val ok = runCatching { target.mkdir() }.getOrDefault(false)
+                            if (ok) Audit.append(AuditType.FILE, target.absolutePath, "新建目录")
                             msg = if (ok) "已新建目录 ${target.name}" else "创建失败（已存在或无权限）"
                         }
                         "rename" -> {
@@ -419,6 +423,7 @@ fun FilesView(
                                 val dest = File(s.parentFile, nm)
                                 val ok = runCatching { s.renameTo(dest) }.getOrDefault(false)
                                 if (ok) {
+                                    Audit.append(AuditType.FILE, s.absolutePath, "重命名为 ${dest.name}")
                                     files.docs.firstOrNull { it.file.absolutePath == s.absolutePath }?.let { d ->
                                         val idx = files.docs.indexOf(d)
                                         val nd = OpenDoc(dest)
